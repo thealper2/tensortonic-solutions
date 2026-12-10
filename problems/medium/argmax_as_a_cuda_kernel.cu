@@ -46,13 +46,20 @@ __global__ void argmax_finalize_kernel(const float* block_vals, const int* block
 
     int tid = threadIdx.x;
 
-    if (tid < num_blocks) {
-        s_val[tid] = block_vals[tid];
-        s_idx[tid] = block_idxs[tid];
-    } else {
-        s_val[tid] = -FLT_MAX;
-        s_idx[tid] = 0x7fffffff;
+    float best_val = -FLT_MAX;
+    int best_idx = 0x7fffffff;
+
+    for (int i = tid; i < num_blocks; i += blockDim.x) {
+        float v = block_vals[i];
+        int ix = block_idxs[i];
+        if (v > best_val || (v == best_val && ix < best_idx)) {
+            best_val = v;
+            best_idx = ix;
+        }
     }
+
+    s_val[tid] = best_val;
+    s_idx[tid] = best_idx;
     __syncthreads();
 
     for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {
