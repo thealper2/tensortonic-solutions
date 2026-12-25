@@ -1,34 +1,33 @@
 import torch
 
 
-def make_targets(states: torch.Tensor, actions: torch.Tensor, rewards: torch.Tensor, lengths: torch.Tensor) -> dict:
+def rollout_errors(weight: torch.Tensor, bias: torch.Tensor, states: torch.Tensor, actions: torch.Tensor, horizon: int) -> torch.Tensor:
     """
-    Returns the model inputs (state and action) and targets (change in state and reward) for every real step.
+    Returns the average distance between imagined and real states after 1, 2, ..., horizon imagined steps.
     """
-    states = states.to(torch.float32)
-    actions = actions.to(torch.float32)
-    rewards = rewards.to(torch.float32)
-    lengths = lengths.to(torch.int64)
+    W = weight.to(torch.float32)
+    b = bias.to(torch.float32)
+    S = states.to(torch.float32)
+    A = actions.to(torch.float32)
 
-    E, T, d = states.shape
-    k = actions.shape[2]
+    n_states = S.shape[0]
+    T = n_states - 1
+    d = S.shape[1]
 
-    step_idx = torch.arange(T - 1, device=states.device).unsqueeze(0)
-    mask = step_idx < lengths.unsqueeze(1)
+    def step(s, a):
+        inp = torch.cat([s, a])
+        out = inp @ W + b
+        return s + out[:d]
 
-    state_cur = states[:, :-1, :]
-    state_next = states[:, 1:, :]
-    act = actions
-    rew = rewards.unsqueeze(-1)
+    errors = []
+    for j in range(1, horizon + 1):
+        total = 0.0
+        n_starts = T - j + 1
+        for t in range(n_starts):
+            s_hat = S[t]
+            for step_i in range(j):
+                s_hat = step(s_hat, A[t + step_i])
+            total += torch.norm(s_hat - S[t + j]).item()
+        errors.append(total / n_starts)
 
-    inputs_all = torch.cat([state_cur, act], dim=-1)
-    state_diff = state_next - state_cur
-    targets_all = torch.cat([state_diff, rew], dim=-1)
-
-    inputs_flat = inputs_all[mask]
-    targets_flat = targets_all[mask]
-
-    return {
-        "inputs": inputs_flat.to(torch.float32),
-        "targets": targets_flat.to(torch.float32),
-    }
+    return torch.tensor(errors, dtype=torch.float32)
